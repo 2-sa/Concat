@@ -18,9 +18,8 @@ use crate::message::{
     Started, VersionInfo, Written,
 };
 
-/// Where the published document lives: the website (ConcatApp/website)
-/// serves each release's copy at this path.
-const ID: &str = "https://concatapp.com/concat-api.schema.json";
+/// Where the published document lives in this fork.
+const ID: &str = "https://github.com/2-sa/Concat/blob/main/docs/concat-api.schema.json";
 
 /// The contract document. Its shape:
 ///

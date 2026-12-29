@@ -99,6 +99,17 @@ impl Studio {
         let Some((id, request, dir)) = next else {
             return;
         };
+        let needed: &[concat_vision::models::ModelId] = match request.subject {
+            model::Subject::Object => &[concat_vision::models::ModelId::Object],
+            model::Subject::Person => &[concat_vision::models::ModelId::Person],
+            _ => &[
+                concat_vision::models::ModelId::Person,
+                concat_vision::models::ModelId::Object,
+            ],
+        };
+        if !self.require_models(crate::studio::ModelFeature::Cutout, needed) {
+            return;
+        }
         self.cutout_jobs.insert(id.clone(), (false, 0.0));
         let cutouts = Arc::clone(&self.host.cutouts);
         let epoch = crate::host::project_epoch();
@@ -573,6 +584,12 @@ impl Studio {
             seconds,
             scale,
         };
+        if !self.require_models(
+            crate::studio::ModelFeature::Enhance,
+            &[concat_vision::models::ModelId::Enhance],
+        ) {
+            return;
+        }
         self.enhance_previewing = Some((id.clone(), false, 0.0));
         let enhancers = Arc::clone(&self.host.enhancers);
         let epoch = crate::host::project_epoch();
@@ -696,6 +713,12 @@ impl Studio {
         };
         let percent = concat_host::enhance::strength_percent(strength);
         let clip_id = id.to_owned();
+        if !self.require_models(
+            crate::studio::ModelFeature::Enhance,
+            &[concat_vision::models::ModelId::Enhance],
+        ) {
+            return;
+        }
         self.enhance_jobs.insert(clip_id.clone(), (false, 0.0));
         self.notify(
             &tf(

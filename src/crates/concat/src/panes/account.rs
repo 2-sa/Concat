@@ -100,14 +100,17 @@ impl AccountPane {
     pub fn update(&mut self, msg: AccountMsg, studio: &mut Studio) {
         match msg {
             AccountMsg::Recall => {
-                // The name kept from the last launch stands until the Hub
-                // answers, so the button does not blink signed out first -
-                // and with no network it is all there is to show.
+                // Keep the cached name locally; only verify with a Hub when
+                // the user explicitly configured CONCAT_HUB.
                 self.person = studio.prefs.hub_person();
                 self.send_for_picture(studio);
+                let hub = Hub::new();
+                if !hub.is_configured() {
+                    return;
+                }
                 let store = Store::system(&studio.host.dirs);
                 apart("recall", move || {
-                    let result = account::signed_in(&Hub::new(), &store);
+                    let result = account::signed_in(&hub, &store);
                     on_ui(move |studio, _, _| {
                         studio.handle(Msg::Account(AccountMsg::Recalled(result)));
                     });
@@ -138,8 +141,11 @@ impl AccountPane {
                     && self.running.is_none()
                     && self.person.is_none()
                 {
-                    let store = Store::system(&studio.host.dirs);
-                    apart("sign-out", move || account::sign_out(&Hub::new(), &store));
+                    let hub = Hub::new();
+                    if hub.is_configured() {
+                        let store = Store::system(&studio.host.dirs);
+                        apart("sign-out", move || account::sign_out(&hub, &store));
+                    }
                 }
             }
             AccountMsg::Progress(_, Progress::Code(code)) => {
@@ -186,10 +192,22 @@ impl AccountPane {
                     Err(_) => log::info!("account: the picture could not be drawn"),
                 }
             }
-            AccountMsg::OpenStudio => open(&Hub::new().studio_page(), studio),
-            AccountMsg::OpenSettings => open(&Hub::new().settings_page(), studio),
+            AccountMsg::OpenStudio => {
+                let url = Hub::new().studio_page();
+                if !url.is_empty() {
+                    open(&url, studio);
+                }
+            }
+            AccountMsg::OpenSettings => {
+                let url = Hub::new().settings_page();
+                if !url.is_empty() {
+                    open(&url, studio);
+                }
+            }
             AccountMsg::OpenProfile => {
-                if let Some(person) = &self.person {
+                if let Some(person) = &self.person
+                    && !person.profile.is_empty()
+                {
                     open(&person.profile, studio);
                 }
             }
@@ -205,8 +223,14 @@ impl AccountPane {
         }
     }
 
-    /// Puts the sheet up and starts a sign-in.
+    /// Puts the sheet up and starts a sign-in when `CONCAT_HUB` is configured.
     fn begin(&mut self, studio: &mut Studio) {
+        let hub = Hub::new();
+        if !hub.is_configured() {
+            log::info!("account: sign-in disabled (set CONCAT_HUB to enable)");
+            self.open = false;
+            return;
+        }
         self.open = true;
         self.phase = Phase::Asking;
         self.code.clear();
@@ -215,7 +239,7 @@ impl AccountPane {
         self.attempt = self.attempt.wrapping_add(1);
         let attempt = self.attempt;
         let store = Store::system(&studio.host.dirs);
-        let started = account::sign_in(Hub::new(), store, move |progress| {
+        let started = account::sign_in(hub, store, move |progress| {
             on_ui(move |studio, _, _| {
                 studio.handle(Msg::Account(AccountMsg::Progress(attempt, progress)));
             });
@@ -256,9 +280,12 @@ impl AccountPane {
         let Some(address) = address else {
             return;
         };
+        let hub = Hub::new();
+        if !hub.is_configured() {
+            return;
+        }
         let dirs = studio.host.dirs.clone();
         apart("picture", move || {
-            let hub = Hub::new();
             let read = hub
                 .picture(&dirs, &address)
                 .and_then(|bytes| read_picture(bytes, hub.draws(&address)));
@@ -362,7 +389,7 @@ fn open(url: &str, studio: &mut Studio) {
     }
 }
 
-/// An address as a person reads it out: `concatapp.com/device`.
+/// An address as a person reads it out: `example.test/device`.
 fn shown(url: &str) -> &str {
     url.strip_prefix("https://")
         .or_else(|| url.strip_prefix("http://"))
@@ -399,10 +426,7 @@ mod tests {
 
     #[test]
     fn an_address_is_shown_without_its_scheme() {
-        assert_eq!(
-            shown("https://concatapp.com/device"),
-            "concatapp.com/device"
-        );
+        assert_eq!(shown("https://example.test/device"), "example.test/device");
         assert_eq!(
             shown("http://127.0.0.1:3000/device/"),
             "127.0.0.1:3000/device"

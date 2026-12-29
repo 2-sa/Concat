@@ -174,7 +174,8 @@ impl Studio {
         if self.listed.asked == Asked::Under {
             return;
         }
-        let asks = self.prefs.syncs_library();
+        let hub = concat_host::account::Hub::new();
+        let asks = self.prefs.syncs_library() && hub.is_configured();
         if asks {
             self.listed.asked = Asked::Under;
             self.listed.edition += 1;
@@ -188,7 +189,6 @@ impl Studio {
                 if !asks {
                     return Asked::No;
                 }
-                let hub = concat_host::account::Hub::new();
                 let synced = match packs::sync(&hub, &dirs) {
                     Ok(synced) => synced,
                     Err(why) => {
@@ -226,8 +226,12 @@ impl Studio {
     }
 
     /// Asks again, from a page's own button: pressing it turns the library
-    /// on where it was off.
+    /// on where it was off, provided a custom Hub (`CONCAT_HUB`) is configured.
     pub fn ask_library(&mut self) {
+        if !concat_host::account::Hub::new().is_configured() {
+            log::info!("library: no Hub configured (set CONCAT_HUB to enable online library)");
+            return;
+        }
         if !self.prefs.syncs_library() {
             self.prefs.library_sync = Some(true);
             self.prefs.save(&self.host.dirs);
@@ -237,7 +241,7 @@ impl Studio {
 
     /// The connection may be back since the library did not answer.
     pub(super) fn ask_library_again(&mut self) {
-        if self.listed.asked == Asked::Unheard {
+        if self.listed.asked == Asked::Unheard && concat_host::account::Hub::new().is_configured() {
             self.sync_library();
         }
     }
@@ -267,7 +271,8 @@ impl Studio {
         }
         items.sort_by_key(|item| item.order);
         let all = self.listed.items.clone();
-        let asks = self.prefs.syncs_library();
+        let hub = concat_host::account::Hub::new();
+        let asks = self.prefs.syncs_library() && hub.is_configured();
         let dirs = self.host.dirs.clone();
         crate::host::spawn_long(
             move || {
@@ -286,7 +291,6 @@ impl Studio {
                     return;
                 }
                 let started = std::time::Instant::now();
-                let hub = concat_host::account::Hub::new();
                 let landed = std::sync::Mutex::new(Vec::new());
                 let landed_now = || landed.lock().unwrap_or_else(|held| held.into_inner());
                 packs::fetch_pictures(&hub, &dirs, &missing, &all, &|id| {
@@ -318,33 +322,24 @@ impl Studio {
     }
 
     /// The styles' pictures are as many as there will be: those left
-    /// without one are painted here, and the styles themselves sent for.
+    /// without one are painted here. Unasked bulk downloading is disabled.
     fn text_pictures_in(&mut self) {
         self.text_shelf.pictured = true;
         self.paint_text_cards();
         self.stock_styles();
     }
 
-    /// Sends for every text style that is not here, unasked: together they
-    /// are a few seconds of video, and each is then there at a press, with
-    /// or without a connection.
-    fn stock_styles(&mut self) {
-        if self.listed.stocking || !self.prefs.syncs_library() {
-            return;
-        }
-        let ids: Vec<String> = self
-            .listed
-            .away(TEXT)
-            .map(|(item, _)| item.id.clone())
-            .collect();
-        self.fetch_listed(&ids, For::Stock);
-    }
+    /// Unasked bulk downloading of text styles is disabled (offline-first).
+    fn stock_styles(&mut self) {}
 
     /// Fetches the library's fonts the open project is set in and this
-    /// computer lacks, as when it was made on another one. Until they are
-    /// here its titles are drawn in a plain face.
+    /// computer lacks, only when library sync is opted in and `CONCAT_HUB` is set.
     pub(super) fn fetch_project_fonts(&mut self) {
-        if self.session.is_none() || !self.prefs.syncs_library() || self.listed.items.is_empty() {
+        if self.session.is_none()
+            || !self.prefs.syncs_library()
+            || self.listed.items.is_empty()
+            || !concat_host::account::Hub::new().is_configured()
+        {
             return;
         }
         let missing: Vec<String> = self

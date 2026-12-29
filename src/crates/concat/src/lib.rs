@@ -537,8 +537,11 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     }
     studio.reload_packages(false);
     studio.watch_packages();
-    if safe != SafeStart::Crashed {
-        studio.sync_library();
+    if safe != SafeStart::Crashed && studio.prefs.syncs_library() {
+        let hub = concat_host::account::Hub::new();
+        if hub.is_configured() {
+            studio.sync_library();
+        }
     }
     let dark = studio.prefs.dark.unwrap_or(true);
     app.global::<Theme>().set_dark(dark);
@@ -663,15 +666,8 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         |_, _, _, ()| {},
     );
 
-    // Who is signed in to the Hub, asked on a worker; the account button
-    // shows the name kept from the last launch meanwhile. Nothing is sent
-    // when nobody is signed in, and a smoke run asks nothing of a network.
-    if smoke == Smoke::No {
-        shell
-            .studio
-            .borrow_mut()
-            .handle(Msg::Account(AccountMsg::Recall));
-    }
+    // Offline-first: never contact a remote Hub automatically at startup.
+    let _ = smoke;
 
     // Handed over once, here, and never replaced: a fresh model is a reset,
     // and a reset rebuilds every row that hangs off it.

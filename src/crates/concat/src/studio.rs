@@ -1498,6 +1498,8 @@ pub struct Studio {
     /// Cutouts and smart strokes the app died working on, by their masks'
     /// folder: not started again by themselves, and said once a session.
     tripped_strokes: HashSet<std::path::PathBuf>,
+    /// On-demand model download prompts already shown this session.
+    model_prompted: HashSet<ModelFeature>,
 }
 
 // ── conversions between the document and the window ─────────────────────
@@ -3066,6 +3068,21 @@ pub enum Confirm {
     StopServerJobs { jobs: usize },
     /// Signing out of the Hub.
     SignOut,
+    /// Approving an on-demand AI model download before any network access.
+    DownloadModel { feature: ModelFeature, bytes: u64 },
+}
+
+/// Features that use optional on-demand AI models.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ModelFeature {
+    /// Background removal / cutout models.
+    Cutout,
+    /// Smart brush segmentation models.
+    SmartBrush,
+    /// Spleeter vocal separation models.
+    Vocals,
+    /// Video/image upscaling enhancement model.
+    Enhance,
 }
 
 /// One clip on the clipboard: the clip as it was when copied, the place
@@ -3327,6 +3344,7 @@ impl Studio {
             region_job: None,
             pending_stroke: None,
             tripped_strokes: HashSet::new(),
+            model_prompted: HashSet::new(),
             host,
         };
         studio.handle(crate::panes::Msg::Settings(

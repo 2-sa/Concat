@@ -422,6 +422,12 @@ pub(crate) fn fetch(
 ) -> Result<(), Halt> {
     concat_vision::runtime::ready()?;
     let spec = id.spec();
+    if !crate::models::has_local_copy(spec.file) && !crate::models::on_demand_downloads_allowed() {
+        return Err(Halt::Failed(format!(
+            "model {} is not installed locally; approve the download when prompted or place it in CONCAT_MODELS_DIR",
+            spec.file
+        )));
+    }
     if let Some(parent) = file.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|error| format!("could not create {}: {error}", parent.display()))?;

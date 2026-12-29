@@ -352,6 +352,9 @@ pub fn recalled(dirs: &AppDirs) -> Vec<Recall> {
 /// taken; a pack that will not arrive, or will not read, is logged and
 /// waits for the next sync with the version kept still in place.
 pub fn sync(hub: &Hub, dirs: &AppDirs) -> Result<Synced, String> {
+    if !hub.is_configured() {
+        return Err("online library is disabled (set CONCAT_HUB to enable)".to_owned());
+    }
     let address = format!("{}/api/app/v1/library/effects", hub.base());
     let envelope = fetch(&address, MAX_LIST_BYTES)?;
     let plain = hub.base().starts_with("http://");
@@ -757,6 +760,9 @@ pub fn fetch_items(
     items: &[Item],
     came: &(dyn Fn(&str) + Sync),
 ) -> usize {
+    if !hub.is_configured() {
+        return items.len();
+    }
     take(
         &dirs.packs(),
         items,
@@ -844,6 +850,9 @@ fn keep_font(root: &Path, font: &PackedFont, bytes: &[u8]) -> Result<(), String>
 /// name alone, and that are not here: what a project made on another
 /// computer is set in. Returns how many came.
 pub fn fetch_fonts(hub: &Hub, dirs: &AppDirs, items: &[Item], paths: &[String]) -> usize {
+    if !hub.is_configured() {
+        return 0;
+    }
     let root = dirs.packs();
     let came = AtomicUsize::new(0);
     each(
@@ -895,6 +904,9 @@ pub fn fetch_pictures(
         if !shown.contains(&old.path()) {
             let _ = std::fs::remove_file(old.path());
         }
+    }
+    if !hub.is_configured() {
+        return;
     }
     let wanted: Vec<(&Item, &Remote, PathBuf)> = items
         .iter()

@@ -134,6 +134,17 @@ impl Studio {
                     crate::panes::account::AccountMsg::SignOutConfirmed,
                 ));
             }
+            Some(Confirm::DownloadModel { feature, .. }) => {
+                concat_host::models::allow_on_demand_downloads(true);
+                match feature {
+                    crate::studio::ModelFeature::Cutout => self.ensure_cutouts(),
+                    crate::studio::ModelFeature::SmartBrush => self.ensure_regions(),
+                    crate::studio::ModelFeature::Vocals => self.ensure_voices(),
+                    crate::studio::ModelFeature::Enhance => {
+                        self.notify("Model download enabled; run Enhance again to start.", false);
+                    }
+                }
+            }
             Some(Confirm::QuitWithoutSaving { .. }) => {
                 crate::closing("by Quit without saving");
                 log::warn!(
@@ -145,6 +156,33 @@ impl Studio {
             }
             None => {}
         }
+    }
+
+    /// Ensures required on-demand AI models are either installed, present in
+    /// `CONCAT_MODELS_DIR` / supplied locally, or explicitly approved for
+    /// download. Returns `false` and opens a confirmation prompt once when
+    /// network access would be required.
+    pub(super) fn require_models(
+        &mut self,
+        feature: crate::studio::ModelFeature,
+        ids: &[concat_vision::models::ModelId],
+    ) -> bool {
+        let missing_bytes: u64 = ids
+            .iter()
+            .filter(|id| !concat_vision::models::installed(&self.host.dirs.data, **id))
+            .filter(|id| !concat_host::models::has_local_copy(id.spec().file))
+            .map(|id| id.spec().bytes)
+            .sum();
+        if missing_bytes == 0 || concat_host::models::on_demand_downloads_allowed() {
+            return true;
+        }
+        if self.confirm.is_none() && self.model_prompted.insert(feature) {
+            self.confirm = Some(Confirm::DownloadModel {
+                feature,
+                bytes: missing_bytes,
+            });
+        }
+        false
     }
 
     /// The confirmation sheet, as Slint shows it.
@@ -202,6 +240,27 @@ impl Studio {
                 glyph: crate::ui::Glyph::LogOut,
                 ..Default::default()
             },
+            Confirm::DownloadModel { feature, bytes } => {
+                let name = match feature {
+                    crate::studio::ModelFeature::Cutout => "Remove background",
+                    crate::studio::ModelFeature::SmartBrush => "Smart brush",
+                    crate::studio::ModelFeature::Vocals => "Vocal separation",
+                    crate::studio::ModelFeature::Enhance => "Enhance",
+                };
+                let mb = (*bytes as f64 / 1_000_000.0).max(1.0);
+                crate::ui::ConfirmData {
+                    open: true,
+                    title: format!("Download {name} model?").into(),
+                    message: format!(
+                        "{name} needs a model file (~{mb:.0} MB) that is not installed locally. Download it now, or place it in CONCAT_MODELS_DIR to stay offline."
+                    )
+                    .into(),
+                    action: "Download".into(),
+                    cancel: t("common.cancel").into(),
+                    calm: true,
+                    glyph: crate::ui::Glyph::Download,
+                }
+            }
             Confirm::StopServerJobs { jobs } => crate::ui::ConfirmData {
                 open: true,
                 title: t("settings.stopJobsTitle").into(),
