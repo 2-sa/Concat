@@ -369,12 +369,8 @@ impl SettingsPane {
                     self.drop_server_draft();
                 }
                 self.tab = index;
-                // The Version page looks for the releases the first time it
-                // is opened in a run, so it has something to say and to list
-                // without a press; the button looks again.
-                if index == VERSION_PAGE && !self.checked {
-                    self.check_updates();
-                }
+                // Update checks run strictly when the user clicks "Check for
+                // updates" (offline-first).
             }
             SettingsMsg::ShortcutCapture(id) => self.capturing = Some(id),
             SettingsMsg::ShortcutReset(id) => {

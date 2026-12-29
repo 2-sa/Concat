@@ -33,7 +33,7 @@ use concat_core::Halt;
 use crate::net::Cause;
 
 /// The repository the mirror lives on.
-pub const REPO: &str = "jub0t/Concat";
+pub const REPO: &str = "2-sa/Concat";
 
 /// The release every model is mirrored on.
 ///
@@ -42,32 +42,23 @@ pub const REPO: &str = "jub0t/Concat";
 /// in `models/manifest.toml`; the check script enforces that.
 pub const RELEASE: &str = "models-v1";
 
-/// Where `file` is mirrored: Concat's own release.
+/// Where `file` is mirrored: this fork's release.
 pub fn mirror(file: &str) -> String {
     format!("https://github.com/{REPO}/releases/download/{RELEASE}/{file}")
 }
 
-/// The Audio page's Concat sounds: the list of them, read the first time
-/// the shelf is asked for and never at startup. The schema, and where the
-/// files go, is `docs/AUDIO_LIBRARY.md`.
-pub const SOUNDS_MANIFEST: &str =
-    "https://raw.githubusercontent.com/concatapp/assets/main/audio/manifest.json";
+/// The remote sound library is disabled in this offline-first fork.
+pub const SOUNDS_MANIFEST: &str = "";
 
-/// The repository the sounds live in.
-pub const SOUNDS_REPO: &str = "concatapp/assets";
+/// The remote sound library repository (disabled).
+pub const SOUNDS_REPO: &str = "";
 
-/// The release the sounds are mirrored on, so a file moved in the
-/// repository does not take a sound off the shelf.
+/// The release the sounds were mirrored on.
 pub const SOUNDS_RELEASE: &str = "audio-v1";
 
-/// Where to try for a sound's file, in order: the release, then the
-/// repository. The bytes are checked against the manifest's digest
-/// whichever answers.
-pub fn sound_sources(file: &str) -> Vec<String> {
-    vec![
-        format!("https://github.com/{SOUNDS_REPO}/releases/download/{SOUNDS_RELEASE}/{file}"),
-        format!("https://raw.githubusercontent.com/{SOUNDS_REPO}/main/audio/{file}"),
-    ]
+/// Remote sound sources are disabled (returns an empty list).
+pub fn sound_sources(_file: &str) -> Vec<String> {
+    Vec::new()
 }
 
 /// A Hugging Face repository holding the same mirror, when there is one -
@@ -91,15 +82,14 @@ pub fn hf_mirror(url: &str) -> Option<String> {
 /// preference is where to look first, never the only place to look.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum SourcePreference {
-    /// Concat's mirror, then Hugging Face, then upstream, then hf-mirror.
-    #[default]
+    /// This fork's mirror, then Hugging Face, then upstream.
     Auto,
-    /// Concat's own release first.
+    /// This fork's own release first.
     Mirror,
-    /// hf-mirror.com first: for mainland China, where GitHub's downloads
-    /// crawl and huggingface.co needs a VPN, and hf-mirror.com does not.
+    /// hf-mirror.com first: opt-in only, for mainland China.
     HfMirror,
-    /// The third party each model was mirrored from, first.
+    /// The pinned upstream repository each model comes from, first.
+    #[default]
     Upstream,
     /// A base URL of one's own, with the model's file name appended: a
     /// corporate mirror, a self-hosted copy.
@@ -127,7 +117,7 @@ impl SourcePreference {
         }
     }
 
-    /// The preference a stored name means; `Auto` for one nobody stores.
+    /// The preference a stored name means; `Upstream` for one nobody stores.
     pub fn parse(name: &str) -> Self {
         Self::ALL
             .into_iter()
@@ -138,7 +128,7 @@ impl SourcePreference {
 
 /// The preference in force, and the base URL a custom one points at.
 static PREFERENCE: std::sync::RwLock<(SourcePreference, String)> =
-    std::sync::RwLock::new((SourcePreference::Auto, String::new()));
+    std::sync::RwLock::new((SourcePreference::Upstream, String::new()));
 
 /// Sets where downloads look first. From the window, when the preference
 /// is read from disk and whenever it is changed.
@@ -159,14 +149,51 @@ pub fn preference() -> (SourcePreference, String) {
         .unwrap_or_default()
 }
 
+/// Whether on-demand feature model downloads (cutouts, smart brush,
+/// enhancer, vocal separation) have been explicitly approved for this session.
+static ON_DEMAND_DOWNLOADS: AtomicBool = AtomicBool::new(false);
+
+/// Allows or disallows on-demand model downloads for this session.
+pub fn allow_on_demand_downloads(allow: bool) {
+    ON_DEMAND_DOWNLOADS.store(allow, Ordering::Relaxed);
+}
+
+/// Whether on-demand model downloads are currently permitted.
+pub fn on_demand_downloads_allowed() -> bool {
+    ON_DEMAND_DOWNLOADS.load(Ordering::Relaxed)
+}
+
+/// Local directory holding pre-downloaded model files, configured via the
+/// `CONCAT_MODELS_DIR` environment variable.
+pub fn local_models_dir() -> Option<PathBuf> {
+    std::env::var_os("CONCAT_MODELS_DIR")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .filter(|path| path.is_dir())
+}
+
+/// Looks for `file` in [`local_models_dir`].
+pub fn local_model_path(file: &str) -> Option<PathBuf> {
+    let dir = local_models_dir()?;
+    let candidate = dir.join(file);
+    candidate.is_file().then_some(candidate)
+}
+
+/// Whether a local copy of `file` has been supplied via [`supply`] or exists
+/// inside [`local_models_dir`].
+pub fn has_local_copy(file: &str) -> bool {
+    let supplied = SUPPLIED
+        .lock()
+        .ok()
+        .is_some_and(|held| held.iter().any(|(name, _)| name == file));
+    supplied || local_model_path(file).is_some()
+}
+
 /// Where to try for `file`, in order, for the preference in force.
 ///
 /// Every source that could hold the file is in the list once; the
-/// preference only decides which comes first. A mirror that cannot be
-/// reached - a proxy that blocks a host, a release still being published,
-/// a region that cannot see it - should cost a retry rather than a
-/// feature, and the bytes are checked against the same digest whichever
-/// source they came from.
+/// preference only decides which comes first. Third-party `hf-mirror.com`
+/// is only included when explicitly selected via `SourcePreference::HfMirror`.
 pub fn sources(file: &str, upstream: &str) -> Vec<String> {
     let (preference, custom_base) = preference();
     sources_for(file, upstream, preference, &custom_base)
@@ -182,8 +209,6 @@ fn sources_for(
     let hugging_face = (!HF_REPO.is_empty())
         .then(|| format!("https://huggingface.co/{HF_REPO}/resolve/main/{file}"));
     let custom = (!custom_base.is_empty()).then(|| format!("{custom_base}/{file}"));
-    // hf-mirror carries whatever Hugging Face does: our own repository
-    // there, and any upstream that lives there.
     let hf_mirrored: Vec<String> = hugging_face
         .iter()
         .map(String::as_str)
@@ -198,16 +223,32 @@ fn sources_for(
         }
     };
     match preference {
-        SourcePreference::Auto | SourcePreference::Mirror => {}
-        SourcePreference::HfMirror => hf_mirrored.iter().cloned().for_each(&mut push),
-        SourcePreference::Upstream => push(upstream.to_owned()),
-        SourcePreference::Custom => custom.iter().cloned().for_each(&mut push),
+        SourcePreference::Auto | SourcePreference::Mirror => {
+            push(github);
+            hugging_face.iter().cloned().for_each(&mut push);
+            push(upstream.to_owned());
+            custom.iter().cloned().for_each(&mut push);
+        }
+        SourcePreference::HfMirror => {
+            hf_mirrored.iter().cloned().for_each(&mut push);
+            push(upstream.to_owned());
+            push(github);
+            hugging_face.iter().cloned().for_each(&mut push);
+            custom.iter().cloned().for_each(&mut push);
+        }
+        SourcePreference::Upstream => {
+            push(upstream.to_owned());
+            custom.iter().cloned().for_each(&mut push);
+            push(github);
+            hugging_face.iter().cloned().for_each(&mut push);
+        }
+        SourcePreference::Custom => {
+            custom.iter().cloned().for_each(&mut push);
+            push(upstream.to_owned());
+            push(github);
+            hugging_face.iter().cloned().for_each(&mut push);
+        }
     }
-    push(github);
-    hugging_face.iter().cloned().for_each(&mut push);
-    push(upstream.to_owned());
-    hf_mirrored.iter().cloned().for_each(&mut push);
-    custom.iter().cloned().for_each(&mut push);
     ordered
 }
 
@@ -301,6 +342,10 @@ pub fn fetch(
     record_failure(file, None);
     if let Some(chosen) = take_supplied(file) {
         return adopt(&chosen, file, partial, sha256, cancel, progress);
+    }
+    if let Some(local) = local_model_path(file) {
+        log::info!("models: using local copy {}", local.display());
+        return adopt(&local, file, partial, sha256, cancel, progress);
     }
     let mut missed: Vec<(String, Missed)> = Vec::new();
     for url in sources(file, upstream) {
@@ -694,16 +739,21 @@ mod tests {
     }
 
     #[test]
-    fn a_hugging_face_upstream_is_also_offered_through_hf_mirror() {
+    fn a_hugging_face_upstream_is_only_offered_through_hf_mirror_when_selected() {
         let upstream = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin";
         let list = sources_for("ggml-tiny.bin", upstream, SourcePreference::Auto, "");
-        assert_eq!(list.len(), 3);
+        assert_eq!(list.len(), 2);
         assert_eq!(list[1], upstream);
-        assert_eq!(
-            list[2],
-            "https://hf-mirror.com/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin"
+        assert!(
+            list.iter().all(|url| !url.contains("hf-mirror.com")),
+            "hf-mirror must not be tried silently"
         );
-        // and first, when that is the preference
+        // Upstream default puts upstream first and omits hf-mirror.
+        let list = sources_for("ggml-tiny.bin", upstream, SourcePreference::Upstream, "");
+        assert_eq!(list[0], upstream);
+        assert_eq!(list.len(), 2);
+        assert!(list.iter().all(|url| !url.contains("hf-mirror.com")));
+        // Opt-in HfMirror places hf-mirror first.
         let list = sources_for("ggml-tiny.bin", upstream, SourcePreference::HfMirror, "");
         assert!(list[0].starts_with("https://hf-mirror.com/"));
         assert_eq!(list.len(), 3);
@@ -727,8 +777,8 @@ mod tests {
             "https://models.example/concat",
         );
         assert_eq!(list[0], "https://elsewhere.example/model.onnx");
-        assert_eq!(list[2], "https://models.example/concat/model.onnx");
-        // a custom preference with no base is a plain automatic
+        assert_eq!(list[1], "https://models.example/concat/model.onnx");
+        // a custom preference with no base falls back to upstream then mirror
         let list = sources_for("m", "https://u.example/m", SourcePreference::Custom, "");
         assert_eq!(list.len(), 2);
     }
@@ -738,7 +788,10 @@ mod tests {
         for preference in SourcePreference::ALL {
             assert_eq!(SourcePreference::parse(preference.name()), preference);
         }
-        assert_eq!(SourcePreference::parse("nonsense"), SourcePreference::Auto);
+        assert_eq!(
+            SourcePreference::parse("nonsense"),
+            SourcePreference::Upstream
+        );
     }
 
     #[test]

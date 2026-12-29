@@ -1649,6 +1649,15 @@ impl Studio {
         let Some((key, request)) = next else {
             return;
         };
+        if !self.require_models(
+            crate::studio::ModelFeature::SmartBrush,
+            &[
+                concat_vision::models::ModelId::BrushEncoder,
+                concat_vision::models::ModelId::BrushDecoder,
+            ],
+        ) {
+            return;
+        }
         self.region_job = Some(key.clone());
         self.cutout_jobs.entry(key.clone()).or_insert((false, 0.0));
         let brushes = Arc::clone(&self.host.brushes);

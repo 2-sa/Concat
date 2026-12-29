@@ -36,7 +36,7 @@ use crate::dirs::AppDirs;
 use crate::models;
 
 /// The repository the releases are read from.
-pub const REPO: &str = "jub0t/Concat";
+pub const REPO: &str = "2-sa/Concat";
 
 /// The first release with a Version page: the earliest one a person can
 /// come back from, so the earliest one offered.
@@ -44,7 +44,7 @@ pub const FIRST_SWITCHABLE: Version = Version::new(0, 2, 5);
 
 /// GitHub's list of the repository's releases, newest first. A hundred
 /// covers years of releases at this pace.
-const RELEASES_URL: &str = "https://api.github.com/repos/jub0t/Concat/releases?per_page=100";
+const RELEASES_URL: &str = "https://api.github.com/repos/2-sa/Concat/releases?per_page=100";
 
 /// A release's number: `0.2.5`. A tag carries a `v` in front of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -948,7 +948,7 @@ mod tests {
             Err(Fixed::NotFromPackage)
         );
         assert!(in_windows_apps(Path::new(
-            "C:/Program Files/WindowsApps/jub0t.Concat_1.2.15.0_x64__abc"
+            "C:/Program Files/WindowsApps/2-sa.Concat_1.2.15.0_x64__abc"
         )));
         assert!(in_windows_apps(Path::new("D:/windowsapps/Concat")));
         assert!(!in_windows_apps(Path::new("C:/Program Files/Concat")));
@@ -965,7 +965,7 @@ mod tests {
         }
         assert_eq!(
             manifest_url("v0.2.6"),
-            "https://github.com/jub0t/Concat/releases/download/v0.2.6/manifest.json"
+            "https://github.com/2-sa/Concat/releases/download/v0.2.6/manifest.json"
         );
     }
 

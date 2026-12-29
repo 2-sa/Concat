@@ -610,8 +610,9 @@ impl Preferences {
     }
 
     /// Whether the library's packs are fetched; see `library_sync`.
+    /// Defaults to `false` (offline-first).
     pub fn syncs_library(&self) -> bool {
-        self.library_sync.unwrap_or(true)
+        self.library_sync.unwrap_or(false)
     }
 
     /// Which of `names` — the theme's accents, in its order — the remembered

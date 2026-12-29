@@ -21,8 +21,9 @@ use serde::Deserialize;
 
 use crate::net::{Failure, Trust};
 
-/// Where the Hub is.
-const HUB: &str = "https://concatapp.com";
+/// No Hub is configured by default (offline-first). Users may opt in by
+/// setting `CONCAT_HUB` to a self-hosted Hub base URL.
+const HUB: &str = "";
 
 /// Who Concat says it is when it asks for a code.
 const CLIENT: &str = if cfg!(target_os = "android") {
@@ -75,8 +76,8 @@ impl Default for Hub {
 }
 
 impl Hub {
-    /// The Hub itself, or the one `CONCAT_HUB` names: a copy on this
-    /// machine, for whoever is building it.
+    /// The Hub named by `CONCAT_HUB`, or an unconfigured (inert) Hub when
+    /// unset or invalid. Never connects to a remote server by default.
     pub fn new() -> Hub {
         let base = std::env::var("CONCAT_HUB")
             .ok()
@@ -84,6 +85,20 @@ impl Hub {
             .filter(|base| base.starts_with("http://") || base.starts_with("https://"))
             .unwrap_or_else(|| HUB.to_owned());
         Hub { base }
+    }
+
+    /// Whether a Hub base URL is configured.
+    pub fn is_configured(&self) -> bool {
+        !self.base.is_empty()
+    }
+
+    /// Returns an error when no Hub is configured, preventing any network I/O.
+    fn require_configured(&self) -> Result<(), String> {
+        if self.is_configured() {
+            Ok(())
+        } else {
+            Err("no Hub is configured (set CONCAT_HUB to enable)".to_owned())
+        }
     }
 
     /// A Hub at `base`, with no slash at its end.
@@ -100,11 +115,17 @@ impl Hub {
 
     /// The Studio, where things to edit with are made.
     pub fn studio_page(&self) -> String {
+        if !self.is_configured() {
+            return String::new();
+        }
         format!("{}/studio", self.base)
     }
 
     /// The account's own settings: name, picture, password, devices.
     pub fn settings_page(&self) -> String {
+        if !self.is_configured() {
+            return String::new();
+        }
         format!("{}/account", self.base)
     }
 
@@ -116,6 +137,7 @@ impl Hub {
         use sha2::{Digest, Sha256};
         use std::io::Read;
 
+        self.require_configured()?;
         let own = self.draws(address);
         if !own && !address.starts_with("https://") {
             return Err("its address is not one a picture is fetched from".to_owned());
@@ -160,19 +182,21 @@ impl Hub {
     /// Whether `address` is on this Hub, which draws a picture for whoever
     /// has none of their own.
     pub fn draws(&self, address: &str) -> bool {
-        address
-            .strip_prefix(&self.base)
-            .is_some_and(|rest| rest.starts_with('/'))
+        self.is_configured()
+            && address
+                .strip_prefix(&self.base)
+                .is_some_and(|rest| rest.starts_with('/'))
     }
 
     /// `address`, when it is a page of the Hub: what an answer sends the
     /// browser to is on the Hub or it is not opened.
     fn page(&self, address: String) -> Option<String> {
-        (self.draws(&address) || Hub::at(HUB).draws(&address)).then_some(address)
+        self.draws(&address).then_some(address)
     }
 
     /// Asks for a code to show the person.
     pub fn ask(&self) -> Result<Code, String> {
+        self.require_configured()?;
         #[derive(Deserialize)]
         struct Asked {
             device_code: String,
@@ -213,6 +237,7 @@ impl Hub {
 
     /// Asks whether the person has answered `code` yet.
     pub fn answer(&self, code: &Code) -> Result<Answer, String> {
+        self.require_configured()?;
         #[derive(Deserialize)]
         struct Token {
             access_token: String,
@@ -256,6 +281,7 @@ impl Hub {
     /// it ran out, or the person signed this app out on the Hub. An error
     /// is the Hub not answering, which says nothing about the sign-in.
     pub fn me(&self, token: &str) -> Result<Option<Person>, String> {
+        self.require_configured()?;
         #[derive(Deserialize)]
         struct Me {
             user: User,
@@ -310,6 +336,7 @@ impl Hub {
     /// Ends `token`'s sign-in on the Hub. One that already signs nobody in
     /// is ended as far as anyone can tell.
     pub fn sign_out(&self, token: &str) -> Result<(), String> {
+        self.require_configured()?;
         let url = format!("{}/api/app/v1/sign-out", self.base);
         match self.post(&url, Some(token), "") {
             Ok(_) | Err(Refusal::Said { status: 401, .. }) => Ok(()),
@@ -852,11 +879,12 @@ mod tests {
 
     /// A stand-in Hub: answers each request with the next of `answers`, a
     /// status, extra header lines and a body, and keeps what it was sent.
-    fn hub(answers: Vec<(u16, &'static str, &'static str)>) -> (Hub, Arc<Mutex<Vec<Asked>>>) {
+    fn hub(answers: Vec<(u16, &'static str, String)>) -> (Hub, Arc<Mutex<Vec<Asked>>>) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
         let base = format!("http://{}", listener.local_addr().expect("an address"));
         let asked = Arc::new(Mutex::new(Vec::new()));
         let seen = Arc::clone(&asked);
+        let base_for_thread = base.clone();
         std::thread::spawn(move || {
             for (status, headers, body) in answers {
                 let Ok((stream, _)) = listener.accept() else {
@@ -886,6 +914,7 @@ mod tests {
                     bearer,
                     body: String::from_utf8_lossy(&sent).into_owned(),
                 });
+                let body = body.replace("{BASE}", &base_for_thread);
                 let mut stream = reader.into_inner();
                 let _ = write!(
                     stream,
@@ -897,8 +926,8 @@ mod tests {
         (Hub::at(&base), asked)
     }
 
-    const CODE: &str = r#"{"device_code":"secret","user_code":"ABCD2345","verification_uri":"https://concatapp.com/device","verification_uri_complete":"https://concatapp.com/device?user_code=ABCD2345","expires_in":600,"interval":0}"#;
-    const ME: &str = r#"{"user":{"id":"1","name":"Ada Lovelace","username":"ada","avatarUrl":null,"profileUrl":"https://concatapp.com/u/ada","later":1},"features":["marketplace","publish","new"],"session":{}}"#;
+    const CODE: &str = r#"{"device_code":"secret","user_code":"ABCD2345","verification_uri":"{BASE}/device","verification_uri_complete":"{BASE}/device?user_code=ABCD2345","expires_in":600,"interval":0}"#;
+    const ME: &str = r#"{"user":{"id":"1","name":"Ada Lovelace","username":"ada","avatarUrl":null,"profileUrl":"{BASE}/u/ada","later":1},"features":["marketplace","publish","new"],"session":{}}"#;
 
     fn store() -> (Store, tempfile::TempDir) {
         let folder = tempfile::tempdir().expect("a folder");
@@ -909,11 +938,26 @@ mod tests {
     }
 
     #[test]
+    fn an_unconfigured_hub_is_inert() {
+        let hub = Hub::at("");
+        assert!(!hub.is_configured());
+        assert_eq!(hub.studio_page(), "");
+        assert_eq!(hub.settings_page(), "");
+        assert!(!hub.draws("https://example.test/avatar.png"));
+        assert!(hub.ask().is_err());
+        assert!(hub.me("tok").is_err());
+        assert!(hub.sign_out("tok").is_err());
+    }
+
+    #[test]
     fn a_code_is_asked_for_as_this_app_and_shown_with_its_dash() {
-        let (hub, asked) = hub(vec![(200, "", CODE)]);
+        let (hub, asked) = hub(vec![(200, "", CODE.to_owned())]);
         let code = hub.ask().expect("a code");
         assert_eq!(code.code, "ABCD-2345");
-        assert_eq!(code.link, "https://concatapp.com/device?user_code=ABCD2345");
+        assert_eq!(
+            code.link,
+            format!("{}/device?user_code=ABCD2345", hub.base())
+        );
         assert_eq!(code.lasts, Duration::from_secs(600));
         let asked = asked.lock().expect("the list");
         assert_eq!(asked[0].line, "POST /api/auth/device/code HTTP/1.1");
@@ -927,20 +971,24 @@ mod tests {
     fn each_answer_to_a_code_is_read_as_what_it_means() {
         let pending = r#"{"error":"authorization_pending"}"#;
         let (hub, asked) = hub(vec![
-            (200, "", CODE),
-            (400, "", pending),
-            (400, "", r#"{"error":"slow_down"}"#),
-            (429, "X-Retry-After: 7\r\n", r#"{"message":"slow"}"#),
-            (400, "", r#"{"error":"access_denied"}"#),
-            (400, "", r#"{"error":"expired_token"}"#),
-            (400, "", r#"{"error":"invalid_grant"}"#),
-            (403, "", r#"{"code":"ACCOUNT_SUSPENDED"}"#),
+            (200, "", CODE.to_owned()),
+            (400, "", pending.to_owned()),
+            (400, "", r#"{"error":"slow_down"}"#.to_owned()),
+            (
+                429,
+                "X-Retry-After: 7\r\n",
+                r#"{"message":"slow"}"#.to_owned(),
+            ),
+            (400, "", r#"{"error":"access_denied"}"#.to_owned()),
+            (400, "", r#"{"error":"expired_token"}"#.to_owned()),
+            (400, "", r#"{"error":"invalid_grant"}"#.to_owned()),
+            (403, "", r#"{"code":"ACCOUNT_SUSPENDED"}"#.to_owned()),
             (
                 200,
                 "",
-                r#"{"access_token":"tok","token_type":"Bearer","expires_in":1}"#,
+                r#"{"access_token":"tok","token_type":"Bearer","expires_in":1}"#.to_owned(),
             ),
-            (500, "", r#"{"message":"broken"}"#),
+            (500, "", r#"{"message":"broken"}"#.to_owned()),
         ]);
         let code = hub.ask().expect("a code");
         assert_eq!(hub.answer(&code), Ok(Answer::Waiting));
@@ -969,10 +1017,10 @@ mod tests {
     #[test]
     fn a_sign_in_runs_from_the_code_to_the_person_and_is_kept() {
         let (hub, asked) = hub(vec![
-            (200, "", CODE),
-            (400, "", r#"{"error":"authorization_pending"}"#),
-            (200, "", r#"{"access_token":"tok"}"#),
-            (200, "", ME),
+            (200, "", CODE.to_owned()),
+            (400, "", r#"{"error":"authorization_pending"}"#.to_owned()),
+            (200, "", r#"{"access_token":"tok"}"#.to_owned()),
+            (200, "", ME.to_owned()),
         ]);
         let (store, _folder) = store();
         let (tx, rx) = mpsc::channel();
@@ -1000,13 +1048,14 @@ mod tests {
     #[test]
     fn only_a_page_of_the_hub_is_ever_opened() {
         let hub = Hub::at("http://127.0.0.1:1");
-        for page in ["https://concatapp.com/device", "http://127.0.0.1:1/u/ada"] {
+        for page in ["http://127.0.0.1:1/u/ada", "http://127.0.0.1:1/device"] {
             assert_eq!(hub.page(page.to_owned()).as_deref(), Some(page));
         }
         for page in [
-            "https://concatapp.com.other.site/device",
-            "https://concatapp.com@other.site/device",
-            "http://concatapp.com/device",
+            "https://concatapp.com/device",
+            "https://example.test/device",
+            "http://127.0.0.1:1.other.site/device",
+            "http://127.0.0.1:1@other.site/device",
             "file:///Applications/Calculator.app",
             "u",
             "",
@@ -1018,8 +1067,8 @@ mod tests {
     #[test]
     fn a_denied_code_ends_the_sign_in_and_keeps_nothing() {
         let (hub, _) = hub(vec![
-            (200, "", CODE),
-            (400, "", r#"{"error":"access_denied"}"#),
+            (200, "", CODE.to_owned()),
+            (400, "", r#"{"error":"access_denied"}"#.to_owned()),
         ]);
         let (store, _folder) = store();
         let (tx, rx) = mpsc::channel();
@@ -1038,8 +1087,8 @@ mod tests {
 
     #[test]
     fn a_sign_in_closed_here_stops_asking() {
-        let slow = r#"{"device_code":"secret","user_code":"ABCD2345","verification_uri":"https://concatapp.com/device","verification_uri_complete":"https://concatapp.com/device?user_code=ABCD2345","expires_in":600,"interval":30}"#;
-        let (hub, asked) = hub(vec![(200, "", slow)]);
+        let slow = r#"{"device_code":"secret","user_code":"ABCD2345","verification_uri":"{BASE}/device","verification_uri_complete":"{BASE}/device?user_code=ABCD2345","expires_in":600,"interval":30}"#;
+        let (hub, asked) = hub(vec![(200, "", slow.to_owned())]);
         let (store, _folder) = store();
         let (tx, rx) = mpsc::channel();
         let running = sign_in(hub, store, move |progress| {
@@ -1063,13 +1112,13 @@ mod tests {
         let (gone, _) = hub(vec![(
             401,
             "",
-            r#"{"error":"invalid_token","error_description":"Sign in again."}"#,
+            r#"{"error":"invalid_token","error_description":"Sign in again."}"#.to_owned(),
         )]);
         assert_eq!(signed_in(&gone, &store), Ok(None));
         assert_eq!(store.load(), None);
 
         store.save("good").expect("kept");
-        let (down, _) = hub(vec![(503, "", "{}")]);
+        let (down, _) = hub(vec![(503, "", "{}".to_owned())]);
         assert!(signed_in(&down, &store).is_err());
         assert_eq!(store.load().as_deref(), Some("good"));
 
@@ -1082,7 +1131,7 @@ mod tests {
     fn signing_out_forgets_here_and_tells_the_hub() {
         let (store, _folder) = store();
         store.save("tok").expect("kept");
-        let (hub, asked) = hub(vec![(200, "", r#"{"signedOut":true}"#)]);
+        let (hub, asked) = hub(vec![(200, "", r#"{"signedOut":true}"#.to_owned())]);
         sign_out(&hub, &store);
         assert_eq!(store.load(), None);
         // The Hub is told on this thread, so it has been by now.
@@ -1109,14 +1158,18 @@ mod tests {
         // A gateway's pages where the Hub's JSON should be, as a yes and
         // as every kind of no.
         let (hub, _) = hub(vec![
-            (200, "", page),
-            (200, "", CODE),
-            (200, "", page),
-            (502, "", page),
-            (200, "", page),
-            (401, "", page),
-            (401, "", r#"{"message":"Sign in to the network"}"#),
-            (403, "", page),
+            (200, "", page.to_owned()),
+            (200, "", CODE.to_owned()),
+            (200, "", page.to_owned()),
+            (502, "", page.to_owned()),
+            (200, "", page.to_owned()),
+            (401, "", page.to_owned()),
+            (
+                401,
+                "",
+                r#"{"message":"Sign in to the network"}"#.to_owned(),
+            ),
+            (403, "", page.to_owned()),
         ]);
         assert!(hub.ask().is_err());
         let code = hub.ask().expect("a code");
@@ -1137,7 +1190,7 @@ mod tests {
     #[test]
     fn a_sign_in_ends_when_the_hub_goes_away_under_it() {
         // One answer, the code; after it nothing is listening.
-        let (hub, _) = hub(vec![(200, "", CODE)]);
+        let (hub, _) = hub(vec![(200, "", CODE.to_owned())]);
         let (store, _folder) = store();
         let (tx, rx) = mpsc::channel();
         let _running = sign_in(hub, store.clone(), move |progress| {

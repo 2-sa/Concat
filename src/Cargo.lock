@@ -1471,7 +1471,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tokenizers",
- "ureq 2.12.1",
  "whisper-rs",
 ]
 

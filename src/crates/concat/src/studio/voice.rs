@@ -97,6 +97,17 @@ impl Studio {
             return;
         };
         let vocals = request.kind == model::VoiceKind::Vocals;
+        if vocals
+            && !self.require_models(
+                crate::studio::ModelFeature::Vocals,
+                &[
+                    concat_vision::models::ModelId::SpleeterVocals,
+                    concat_vision::models::ModelId::SpleeterAccompaniment,
+                ],
+            )
+        {
+            return;
+        }
         self.voice_jobs.insert(request.dir.clone(), (vocals, 0.0));
         let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.voice_cancel = Some(Arc::clone(&cancel));

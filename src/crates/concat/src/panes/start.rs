@@ -96,28 +96,18 @@ pub fn shown<'a>(
     shown
 }
 
-/// The official site, which the guides and the developer docs are pages of:
-/// the same site as [`HOME`], under its own paths.
-const SITE: &str = "https://concatapp.com";
-/// Concat's home on the web: its library and its forum.
-const HOME: &str = "https://concatapp.com/";
-/// The repository: the code, the issues, the releases.
-pub const REPOSITORY: &str = "https://github.com/jub0t/Concat";
+/// The repository: the code, the documentation, the issues, the releases.
+pub const REPOSITORY: &str = "https://github.com/2-sa/Concat";
 
 /// Where each of the launch screen's links goes, by the name the screen
-/// sends. One table, so a moved page is one line here. Every address is a
-/// page of the website's own content - src/content/guides in its
-/// repository - or the repository's, and None for a name nobody sends.
+/// sends. One table, so a moved page is one line here. All links point
+/// to this fork on GitHub; None for a name nobody sends.
 /// "shortcuts" is not here: it opens Settings, not a page.
 pub fn link(name: &str) -> Option<String> {
     Some(match name {
-        "guides" => format!("{SITE}/guides/"),
-        "report" => format!("{SITE}/guides/report-a-problem/"),
+        "guides" => format!("{REPOSITORY}#readme"),
+        "report" => format!("{REPOSITORY}/issues"),
         "github" => REPOSITORY.to_owned(),
-        // The gradient card: Concat's home on the web.
-        "website" => HOME.to_owned(),
-        // The invite the README carries.
-        "discord" => "https://discord.gg/DVuPfpXfqP".to_owned(),
         // The notes for the release this build is, under the tag the
         // release workflow pushes.
         "release-notes" => format!("{REPOSITORY}/releases/tag/v{}", env!("CARGO_PKG_VERSION")),
@@ -747,19 +737,14 @@ mod tests {
     /// notes are this build's tag.
     #[test]
     fn every_link_has_an_address() {
-        for name in [
-            "guides",
-            "report",
-            "github",
-            "discord",
-            "website",
-            "release-notes",
-        ] {
+        for name in ["guides", "report", "github", "release-notes"] {
             assert!(
-                link(name).is_some_and(|url| url.starts_with("https://")),
+                link(name).is_some_and(|url| url.starts_with(REPOSITORY)),
                 "{name}"
             );
         }
+        assert_eq!(link("discord"), None);
+        assert_eq!(link("website"), None);
         assert_eq!(
             link("release-notes").unwrap(),
             format!("{REPOSITORY}/releases/tag/v{}", env!("CARGO_PKG_VERSION"))

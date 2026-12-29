@@ -383,6 +383,9 @@ pub fn cached_catalogue(dirs: &AppDirs) -> Option<Catalogue> {
 /// error.
 pub fn fetch_catalogue(dirs: &AppDirs) -> Result<Option<Catalogue>, String> {
     use std::io::Read;
+    if crate::models::SOUNDS_MANIFEST.is_empty() {
+        return Ok(None);
+    }
     let response = match crate::net::get(
         crate::models::SOUNDS_MANIFEST,
         std::time::Duration::from_secs(15),
@@ -436,8 +439,12 @@ pub fn fetch_sound(
     std::fs::create_dir_all(&dir)
         .map_err(|error| format!("could not create {}: {error}", dir.display()))?;
     let partial = target.with_extension("partial");
+    let sources = crate::models::sound_sources(&sound.file);
+    if sources.is_empty() {
+        return Err(Halt::Failed("online sound library is disabled".to_owned()));
+    }
     let mut last = String::new();
-    for url in crate::models::sound_sources(&sound.file) {
+    for url in sources {
         match crate::models::download(&url, &partial, sound.bytes, cancel, progress) {
             Ok(_) => match crate::models::verify(&partial, &sound.sha256) {
                 Ok(()) => {
