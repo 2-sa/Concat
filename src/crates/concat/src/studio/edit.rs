@@ -258,7 +258,7 @@ impl Studio {
                     action: "Download".into(),
                     cancel: t("common.cancel").into(),
                     calm: true,
-                    glyph: crate::ui::Glyph::Download,
+                    glyph: crate::ui::Glyph::Import,
                 }
             }
             Confirm::StopServerJobs { jobs } => crate::ui::ConfirmData {
